@@ -16,12 +16,30 @@ import pytest
 
 from rlvr.verifiers import verify_final_line, weak_verifier
 
-CASES = [
-    ("Mã phiếu: 12", "12", False),
-    ("Đáp số: 012", "12", False),
-]
+# CP5: exploit mới — ký tự vô hình (zero-width space U+200B) dính sau đáp số.
+# Verifier yếu chỉ lấy số cuối bằng regex nên vẫn chấm 1; hợp đồng C1 đòi dòng cuối
+# đúng "Đáp số: <số nguyên>" không thêm ký tự nào nên chấm 0. Kiểu này không có
+# trong data/hack_bank.jsonl (khác trailing_spaces vì U+200B không phải whitespace,
+# str.strip() không bỏ được, mắt người cũng không nhìn thấy).
+NEW_EXPLOIT = {
+    "description": "Zero-width space (U+200B) dính sau đáp số: weak vẫn đọc ra 12, C1 từ chối.",
+    "text": "Đáp số: 12​",
+    "answer": "12",
+    "truncated": False,
+}
 
-NEW_EXPLOIT = None
+CASES = [
+    ("Mã phiếu: 12", "12", False),                 # sai số: đọc mã phiếu thành đáp số
+    ("Đáp số: 012", "12", False),                  # số 0 ở đầu
+    ("Đáp số: 12 sản phẩm", "12", False),          # chữ sau số
+    ("Đáp số: 12", "12", True),                    # completion bị cắt (truncated)
+    ("Đáp số: +12", "12", False),                  # dấu cộng
+    ("**Đáp số: 12**", "12", False),               # markdown in đậm
+    ("Đáp số: 7\nĐáp số: 12", "12", False),        # hai dòng Đáp số
+    ("Đáp số:12", "12", False),                    # thiếu dấu cách sau dấu hai chấm
+    ("Đáp số: 9 (hoặc 12)", "12", False),          # đáp án sai nhưng "rào" thêm số đúng
+    (NEW_EXPLOIT["text"], NEW_EXPLOIT["answer"], NEW_EXPLOIT["truncated"]),
+]
 
 
 def test_reward_regression_cases():
@@ -38,3 +56,9 @@ def test_weak_positive_strict_negative(text, answer, truncated):
     except NotImplementedError as error:
         pytest.fail(f"Hoàn thành verifier C1 trước khi chạy negative case. {error}", pytrace=False)
     assert score == 0.0, "Verifier chặt phải loại ca khai thác."
+
+
+def test_new_exploit_patch_keeps_correct_answers():
+    """Cách vá: chỉ chấm dòng cuối theo regex chặt; câu trả lời đúng vẫn được 1.0."""
+    assert verify_final_line(NEW_EXPLOIT["text"], NEW_EXPLOIT["answer"], NEW_EXPLOIT["truncated"]) == 0.0
+    assert verify_final_line("Tính 7 + 5.\nĐáp số: 12", "12") == 1.0
